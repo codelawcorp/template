@@ -2,6 +2,7 @@
 name: main
 run-name: ${{ github.event_name == 'schedule' && 'scheduled 🗓️' || format('{0} - {1} 🏗️', github.actor, github.event.head_commit.message) }}
 on:
+  pull_request: # Dependabot's pull requests run the whole suite here (codelawcorp/internal-terraform-github dependabot.tf)
   push:
     branches:
       - prod
@@ -64,6 +65,7 @@ jobs:
       #   run: terraform fmt -recursive  -check
 
   next-version:
+    if: github.event_name == 'push' # a pull request runs the tests only, never a release, Terraform or a deploy
     name: Determine the next version
     runs-on: ubuntu-latest
     needs:

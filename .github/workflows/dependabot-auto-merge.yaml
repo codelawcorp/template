@@ -1,0 +1,29 @@
+# Dependabot auto-merge (Max, 2026-12-03: «I want Dependabot alerts to be resolved automatically», «The CI must run all
+# the tests, the entire test suite, for a Dependabot pull requests»). The same file in every repository of codelawcorp
+# that runs its whole suite on pull requests; codelawcorp/internal-terraform-github lists them (`dependabot_checks` in
+# repos.tf) and gives each one "Allow auto-merge" and a ruleset on prod that requires those checks.
+#
+# A pull request Dependabot opens gets GitHub's auto-merge here: it merges (squash) only once every required check,
+# the repository's full test suite run on that pull request, has passed. A failing suite leaves it open; nothing is
+# merged by hand from this file. Max (an organization admin) bypasses the ruleset, so his pushes to prod are unchanged.
+# Dependabot's runs get no Actions secrets: a suite that needs one fails there until the secret is also a Dependabot
+# secret, and its pull requests wait.
+name: Dependabot auto-merge
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  auto-merge:
+    name: Turn on auto-merge for a Dependabot pull request
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Merge once the required checks pass
+        run: gh pr merge --auto --squash "$PR_URL"
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
