@@ -50,7 +50,12 @@ Merging is deploying.
 #### Semantic Versioning
 
 Code is versioned according to this convention [conventional commits](https://www.conventionalcommits.org/en/v1.0.0/#summary).  
-When a new commit is pushed to the default branch (`prod`), GHA runs an npm script which determines the next version and pushes a git tag. Optionally, it generates `CHANGELOG.md`.
+When a commit is pushed to the default branch (`prod`) and its tests pass, the job `git-tag-release` calls
+`.github/workflows/semver-tag.yaml`, which runs `scripts/semver-tag` on exactly that commit: `feat` = minor, `fix`,
+`perf`, `revert` = patch, `type!:` or `BREAKING CHANGE:` = major, other types no tag. Every repository of codelawcorp
+and magzim21 calls the same workflow (`uses: codelawcorp/template/.github/workflows/semver-tag.yaml@prod`), so a fix
+here reaches all of them. It replaced `npx semantic-release` on 2026-12-13, which skipped the tag, green, whenever
+another push landed during the tests (why: the header of `scripts/semver-tag`; tests: `scripts/semver-tag.test.sh`).
 
 - To force-trigger a new version without actually making any changes, run `git commit --allow-empty -m "fix: trigger release with empty commit" && git push`
 

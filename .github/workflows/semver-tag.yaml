@@ -1,0 +1,62 @@
+name: Semantic version git tag
+# The one tagging job of every repository of codelawcorp and magzim21 (this repository is public, so both owners can
+# call it). A repository calls it after its tests, on a push to prod:
+#
+#   git-tag-release:
+#     name: Create the next semantic version git tag
+#     if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
+#     needs: [tests]
+#     permissions:
+#       contents: write # to push the git tag
+#     uses: codelawcorp/template/.github/workflows/semver-tag.yaml@prod
+#
+# It tags exactly the commit the run tested (scripts/semver-tag), not the tip of prod, so a push that lands during the
+# tests no longer costs a tag; a tag that cannot be pushed turns the job red. Why: scripts/semver-tag's header
+# (agent decision, 2026-12-13).
+on:
+  workflow_call:
+    inputs:
+      github-release:
+        description: Also create a GitHub release with generated notes (what @semantic-release/github did)
+        type: boolean
+        default: false
+    outputs:
+      tag:
+        description: The tag this run pushed, or empty
+        value: ${{ jobs.tag.outputs.tag }}
+permissions: {}
+jobs:
+  tag:
+    name: Tag the tested commit
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # to push the git tag (and create the release)
+    # One tagging run per repository at a time: two pushes in a row are tagged in order, never at once.
+    concurrency:
+      group: semver-tag-${{ github.repository }}
+      cancel-in-progress: false
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0 # every commit and tag: the base version and the commits since
+      - uses: actions/checkout@v4
+        with:
+          repository: codelawcorp/template
+          ref: prod
+          path: .semver-tag
+          sparse-checkout: scripts/semver-tag
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - id: tag
+        name: Tag ${{ github.sha }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SEMVER_TAG_GITHUB_RELEASE: ${{ inputs.github-release }}
+        run: |
+          before=$(git tag --points-at "$GITHUB_SHA")
+          .semver-tag/scripts/semver-tag "$GITHUB_SHA"
+          echo "tag=$(comm -13 <(echo "$before" | sort) <(git tag --points-at "$GITHUB_SHA" | sort) | head -1)" >>"$GITHUB_OUTPUT"

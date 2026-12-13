@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+# semver-tag: put the next semantic-version git tag on exactly one commit and push it.
+#
+#   scripts/semver-tag [COMMIT]        tag COMMIT (default HEAD) and push the tag to origin
+#   scripts/semver-tag --next [COMMIT] print the tag COMMIT would get (empty: none), change nothing
+#
+# Why it replaced `npx semantic-release` (agent decision, 2026-12-13, after Max: «Какой механизм на данный момент
+# пытается инфорсить semantic version git tags? Он не работает. Нужно что-то более надежное.»): semantic-release tags
+# only the tip of the branch and gives up, with a green job, when the branch moved on during the tests ("The local
+# branch prod is behind the remote one, therefore a new version won't be published"). On 2026-12-13 lead-ledger got
+# three pushes in 8 minutes (e7d38b9, 5c3e9b6, 21fc7e3) and two of them were never tagged. This script tags the commit
+# the CI run tested, whatever happened to the branch since, and fails red when the tag cannot be pushed.
+#
+# Rules, the same as semantic-release's default (commit-analyzer, angular preset) in .releaserc.yaml:
+#   - the base is the highest version tag the commit already contains (none: 0.0.0, and the first release is 1.0.0);
+#   - a commit "type(scope)!: ..." or a body line "BREAKING CHANGE: ..." = major, "feat" = minor,
+#     "fix", "perf", "revert" = patch; any other type (docs, chore, ci, refactor, test, style, build) = no tag;
+#   - the tag format is tagFormat of .releaserc* in the commit ("${version}" → 1.2.3, "v${version}" → v1.2.3);
+#     no config: the format of the newest version tag; no tag either: "v" (semantic-release's default).
+# Example: base 1.59.0, commits since = feat, fix, docs → 1.60.0, on exactly that commit.
+#
+# Safe to run twice and from two CI runs at once: a commit that a version tag already contains (the tag sits on it
+# or on a later commit) gets nothing; a push refused because another run took the same version is retried from the
+# fresh tags (5 tries). Env: SEMVER_TAG_REMOTE (default origin), SEMVER_TAG_GITHUB_RELEASE=true to also create a
+# GitHub release with generated notes (needs gh and GH_TOKEN).
+set -euo pipefail
+
+mode=tag
+if [[ "${1:-}" == --next ]]; then mode=next; shift; fi
+if [[ "${1:-}" == -h || "${1:-}" == --help ]]; then sed -n '2,6p' "$0"; exit 0; fi
+remote=${SEMVER_TAG_REMOTE:-origin}
+sha=$(git rev-parse --verify --quiet "${1:-HEAD}^{commit}") || { echo "semver-tag: no commit ${1:-HEAD}" >&2; exit 2; }
+
+say() { echo "semver-tag: $*"; [[ -n "${GITHUB_STEP_SUMMARY:-}" && $mode == tag ]] && echo "$*" >>"$GITHUB_STEP_SUMMARY"; return 0; }
+
+# The tag prefix: "" or "v".
+prefix_of() {
+  local f fmt
+  for f in .releaserc.yaml .releaserc.yml .releaserc .releaserc.json release.config.js release.config.cjs; do
+    fmt=$(git show "$sha:$f" 2>/dev/null | grep -E '^[^#]*tagFormat' | head -1) || true
+    if [[ -n "$fmt" ]]; then
+      if [[ "$fmt" == *'v${version}'* ]]; then echo v; elif [[ "$fmt" == *'${version}'* ]]; then echo ""; else
+        echo "semver-tag: tagFormat in $f is neither \"\${version}\" nor \"v\${version}\": $fmt" >&2; return 1; fi
+      return 0
+    fi
+  done
+  local newest
+  newest=$(git tag --list | grep -E '^v?[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1) || true
+  if [[ -n "$newest" ]]; then [[ "$newest" == v* ]] && echo v || echo ""; else echo v; fi
+}
+prefix=$(prefix_of)
+re="^${prefix}(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\$"
+
+# 3 = major, 2 = minor, 1 = patch, 0 = none, for the commits in range $1.
+bump_of() {
+  local level=0 body subject
+  while IFS= read -r -d $'\x1e' body; do
+    body=${body#$'\n'}
+    subject=${body%%$'\n'*}
+    if [[ "$subject" =~ ^[A-Za-z]+(\([^\)]*\))?[!]: ]] || grep -qE '^BREAKING[ -]CHANGE:' <<<"$body"; then echo 3; return; fi
+    if [[ "$subject" =~ ^feat(\([^\)]*\))?: ]]; then level=2
+    elif [[ $level -lt 1 && "$subject" =~ ^(fix|perf|revert)(\([^\)]*\))?: ]]; then level=1; fi
+  done < <(git log --format='%B%x1e' "$@")
+  echo $level
+}
+
+next_tag() {
+  local covering base range level major minor patch
+  covering=$(git tag --contains "$sha" | grep -E "$re" | sort -V | head -1) || true
+  if [[ -n "$covering" ]]; then echo "covered $covering"; return; fi
+  base=$(git tag --merged "$sha" | grep -E "$re" | sort -V | tail -1) || true
+  if [[ -n "$base" ]]; then range=("$base..$sha"); else range=("$sha"); fi
+  level=$(bump_of "${range[@]}")
+  if [[ $level == 0 ]]; then echo "none ${base:-no-tag}"; return; fi
+  if [[ -z "$base" ]]; then echo "tag ${prefix}1.0.0"; return; fi
+  IFS=. read -r major minor patch <<<"${base#"$prefix"}"
+  case $level in
+    3) echo "tag ${prefix}$((major + 1)).0.0" ;;
+    2) echo "tag ${prefix}${major}.$((minor + 1)).0" ;;
+    1) echo "tag ${prefix}${major}.${minor}.$((patch + 1))" ;;
+  esac
+}
+
+if [[ $mode == next ]]; then
+  read -r what tag <<<"$(next_tag)"
+  [[ $what == tag ]] && echo "$tag"
+  exit 0
+fi
+
+for try in 1 2 3 4 5; do
+  git fetch --quiet --tags --force "$remote" || { echo "semver-tag: cannot fetch tags from $remote" >&2; exit 1; }
+  read -r what tag <<<"$(next_tag)"
+  case $what in
+    covered) say "${sha:0:7} is already in version $tag: no new tag."; exit 0 ;;
+    none) say "${sha:0:7}: no feat, fix, perf, revert or breaking change since $tag: no new tag."; exit 0 ;;
+  esac
+  if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+    echo "semver-tag: $tag already names $(git rev-parse --short "$tag^{commit}"), which is not after ${sha:0:7}" >&2
+    exit 1
+  fi
+  git tag "$tag" "$sha"
+  if git push --quiet "$remote" "refs/tags/$tag"; then
+    say "Tagged ${sha:0:7} as $tag."
+    if [[ "${SEMVER_TAG_GITHUB_RELEASE:-}" == true ]]; then
+      gh release create "$tag" --verify-tag --generate-notes --title "$tag"
+    fi
+    exit 0
+  fi
+  git tag -d "$tag" >/dev/null
+  echo "semver-tag: push of $tag refused (try $try of 5); reading the tags again" >&2
+  sleep $((try * 2))
+done
+echo "semver-tag: could not push a tag for ${sha:0:7} after 5 tries" >&2
+exit 1

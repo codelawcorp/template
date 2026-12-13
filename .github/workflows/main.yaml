@@ -58,6 +58,9 @@ jobs:
         run: |
           flake8 --show-source
 
+      - name: Test scripts/semver-tag, the tagger of every repository
+        run: scripts/semver-tag.test.sh
+
       - name: Other tests
         run: echo insert other tests here
 
@@ -71,7 +74,7 @@ jobs:
     needs:
       - tests
     permissions:
-      contents: write # to be able to publish a GitHub release
+      contents: read
     outputs:
       should-run-build: ${{ steps.decision.outputs.should-run-build }}
       semver_tag: ${{ steps.decision.outputs.semver_tag }}
@@ -80,17 +83,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - name: Setup Node.js for semantic-release
-        uses: actions/setup-node@v4
-        with:
-          node-version: "lts/*"
       - name: Decide whether to release
         id: decision
-        # env:
-        # GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }} # TODO / remove this
+        # The version scripts/semver-tag will put on this commit (empty: no feat, fix, perf or breaking change).
         run: |
-          # Check if there are any changes that are relevant for the release
-          SEMVER_TAG=$(npx semantic-release --dry-run | awk '/The next release version is/ {print $NF}')
+          SEMVER_TAG=$(scripts/semver-tag --next "$GITHUB_SHA")
           if [[ -n "${SEMVER_TAG}" ]]; then
             echo "should-run-build=True" >> "$GITHUB_OUTPUT"
             echo "semver_tag=$SEMVER_TAG" >> $GITHUB_OUTPUT
@@ -99,6 +96,17 @@ jobs:
             echo "should-run-build=False" >> "$GITHUB_OUTPUT"
             echo "#### No features, no fixes. Skipping Build job :police_car:" | tee -a $GITHUB_STEP_SUMMARY
           fi
+
+  git-tag-release:
+    name: Create the next semantic version git tag
+    # Every repository copies this job, with its own needs, and calls the same workflow (agent decision, 2026-12-13;
+    # why: scripts/semver-tag). A repository outside this one writes codelawcorp/template/.github/workflows/semver-tag.yaml@prod.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
+    needs:
+      - tests
+    permissions:
+      contents: write # to push the git tag
+    uses: ./.github/workflows/semver-tag.yaml
 
 # ENABLE WHEN THIS IS NOT A TEMPLATE REPO
 # build:
