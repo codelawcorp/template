@@ -28,6 +28,10 @@ permissions: {}
 jobs:
   tag:
     name: Tag the tested commit
+    # prod only, whatever the caller's own condition: a version tag on a dev or stg commit would be a release version
+    # on code that never reached prod (semantic-release gave those branches prerelease versions; no repository reads
+    # them, agent decision, 2026-12-13).
+    if: github.event_name == 'push' && github.ref == 'refs/heads/prod'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
