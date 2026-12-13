@@ -37,9 +37,11 @@ say() { echo "semver-tag: $*"; [[ -n "${GITHUB_STEP_SUMMARY:-}" && $mode == tag 
 prefix_of() {
   local f fmt
   for f in .releaserc.yaml .releaserc.yml .releaserc .releaserc.json release.config.js release.config.cjs; do
-    fmt=$(git show "$sha:$f" 2>/dev/null | grep -E '^[^#]*tagFormat' | head -1) || true
+    # The value only: "tagFormat: "${version}" # default is v${version}" is "${version}" (48 repositories carry that
+    # comment; on 2026-12-13 reading the whole line tagged template v1.0.0 instead of 1.4.0).
+    fmt=$(git show "$sha:$f" 2>/dev/null | sed -nE 's/^[^#]*tagFormat["'\'']?[[:space:]]*[:=][[:space:]]*["'\'']([^"'\'']*)["'\''].*/\1/p' | head -1) || true
     if [[ -n "$fmt" ]]; then
-      if [[ "$fmt" == *'v${version}'* ]]; then echo v; elif [[ "$fmt" == *'${version}'* ]]; then echo ""; else
+      if [[ "$fmt" == 'v${version}' ]]; then echo v; elif [[ "$fmt" == '${version}' ]]; then echo ""; else
         echo "semver-tag: tagFormat in $f is neither \"\${version}\" nor \"v\${version}\": $fmt" >&2; return 1; fi
       return 0
     fi

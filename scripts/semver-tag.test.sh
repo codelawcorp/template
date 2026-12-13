@@ -11,7 +11,8 @@ unset GITHUB_STEP_SUMMARY
 fresh() { # $1 case name, $2 tagFormat ("" = no .releaserc.yaml): a clone of an empty bare origin, cwd in it
   local d="$root/$1"; git init -q --bare "$d.git"; git clone -q "$d.git" "$d" 2>/dev/null; cd "$d"
   git checkout -q -b prod
-  if [[ -n "$2" ]]; then printf 'tagFormat: "%s"\n' "$2" >.releaserc.yaml; git add .releaserc.yaml; fi
+  # The comment is the one 48 repositories carry; it once made the tool read "v${version}".
+  if [[ -n "$2" ]]; then printf 'tagFormat: "%s" # default is v${version}\n' "$2" >.releaserc.yaml; git add .releaserc.yaml; fi
   git commit -q --allow-empty -m "chore: start"; git push -q origin prod
 }
 c() { git commit -q --allow-empty -m "$1" ${2:+-m "$2"}; git push -q origin HEAD:prod; git rev-parse HEAD; }
@@ -62,6 +63,13 @@ c "feat: x" >/dev/null; check "no config, no tag → v1.0.0" "v1.0.0" "$("$tool"
 fresh mixed '${version}'
 git tag v9.9.9; c "feat: x" >/dev/null
 check "tagFormat \${version} ignores a stray v9.9.9" "1.0.0" "$("$tool" --next)"
+
+fresh json ''
+printf '{"tagFormat": "${version}"}\n' >.releaserc.json; git add .releaserc.json; c "feat: x" >/dev/null
+check ".releaserc.json \${version} → 1.0.0" "1.0.0" "$("$tool" --next)"
+fresh js ''
+printf 'module.exports = { tagFormat: "v${version}" };\n' >release.config.js; git add release.config.js; c "feat: x" >/dev/null
+check "release.config.js v\${version} → v1.0.0" "v1.0.0" "$("$tool" --next)"
 
 # 5. Twice on the same commit: the second run adds nothing.
 fresh twice '${version}'
