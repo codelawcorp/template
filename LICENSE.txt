@@ -1,4 +1,12 @@
-Copyright 2024-2025 <Your Name/Company>
-All Rights Reserved.
+Copyright (c) 2024-2026 Max Onyx. All rights reserved.
 
-Unauthorized copying, distribution, or modification of this software is strictly prohibited. Use of this software is allowed only with explicit permission from <Your Name/Company>.
+This software is proprietary. This notice covers every version of it,
+including all earlier commits in this repository's history.
+No license is granted. No one may use, copy, modify, merge, publish,
+distribute, sublicense or sell any part of it without prior written
+permission from Max Onyx.
+
+Third-party files that carry their own license notice stay under
+that notice.
+
+SPDX-License-Identifier: LicenseRef-Proprietary
